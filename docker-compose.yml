@@ -1,0 +1,45 @@
+# Local integration testing: spins up the API + a real MySQL container together,
+# so you can test the "prod" code path (MySQL, not H2) before ever touching AWS.
+# Usage: docker compose up --build
+version: "3.8"
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: expense-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_DATABASE: expensedb
+      MYSQL_USER: expense_user
+      MYSQL_PASSWORD: expense_pass
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./src/main/resources/schema-mysql.sql:/docker-entrypoint-initdb.d/schema.sql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  expense-api:
+    build: .
+    container_name: expense-api
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: expensedb
+      DB_USERNAME: expense_user
+      DB_PASSWORD: expense_pass
+    ports:
+      - "8082:8080"
+
+volumes:
+  mysql_data:

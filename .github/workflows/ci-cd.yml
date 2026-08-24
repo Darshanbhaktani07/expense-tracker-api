@@ -1,0 +1,92 @@
+name: CI/CD - Build, Test, Push to ECR
+
+# Runs on every push to main (build+push) and on every PR (build+test only, no push).
+# This split matters: you never want untested/unreviewed code producing a deployable image.
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: expense-tracker-api
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  # ---------- Job 1: Build & Test ----------
+  # Always runs, on every push AND every PR. This is the safety gate.
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: "25"
+          distribution: "temurin"
+          cache: maven
+
+      - name: Run unit tests
+        run: mvn -B test
+
+      - name: Build jar
+        run: mvn -B clean package -DskipTests
+
+      - name: Upload jar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: expense-tracker-api-jar
+          path: target/expense-tracker-api.jar
+
+  # ---------- Job 2: Build & Push Docker Image ----------
+  # Only runs on a real push to main (not on PRs) - i.e. only after code is merged.
+  # Needs build-and-test to pass first.
+  push-to-ecr:
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push image to ECR
+        env:
+          ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:latest .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      # Optional: SSH into the EC2 instance and pull+restart the new image.
+      # Commented out by default - uncomment once you've set up the EC2 host + secrets.
+      # - name: Deploy to EC2
+      #   uses: appleboy/ssh-action@v1.0.0
+      #   with:
+      #     host: ${{ secrets.EC2_HOST }}
+      #     username: ${{ secrets.EC2_USERNAME }}
+      #     key: ${{ secrets.EC2_SSH_KEY }}
+      #     script: |
+      #       aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin ${{ steps.ecr-login.outputs.registry }}
+      #       docker pull ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
+      #       docker stop expense-api || true
+      #       docker rm expense-api || true
+      #       docker run -d --name expense-api -p 8080:8080 \
+      #         -e SPRING_PROFILES_ACTIVE=prod \
+      #         -e DB_HOST=${{ secrets.DB_HOST }} \
+      #         -e DB_USERNAME=${{ secrets.DB_USERNAME }} \
+      #         -e DB_PASSWORD=${{ secrets.DB_PASSWORD }} \
+      #         ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
