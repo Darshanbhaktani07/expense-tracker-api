@@ -55,8 +55,8 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: AKIAYK4KMZ3DXHSMXKVM
-          aws-secret-access-key: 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
+          aws-access-key-id: AKIAYK4KMZ3D4YYBBFRV
+          aws-secret-access-key: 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
           aws-region: ap-south-1
 
       - name: Log in to Amazon ECR
